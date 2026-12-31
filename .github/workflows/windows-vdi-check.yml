@@ -8,6 +8,51 @@ permissions:
   contents: read
 
 jobs:
+  windows-go:
+    if: github.repository == 'yue4569/BackupX'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Run the complete Windows Go suite including symlink and restore cases
+        shell: pwsh
+        working-directory: server
+        run: |
+          go version
+          $log = Join-Path $env:RUNNER_TEMP 'tests.jsonl'
+          go test -count=1 -timeout 15m -json ./... > $log
+          $code = $LASTEXITCODE
+          $events = Get-Content -LiteralPath $log | ConvertFrom-Json
+          $cases = $events | Where-Object { $_.Test -and $_.Test -notlike '*/*' -and $_.Action -in 'pass','skip','fail' }
+          $required = @(
+            'TestFileRunnerSkipsOwnArtifactAndCleansFailedRuns',
+            'TestRepositoryPlanExcludesItsOwnSpool',
+            'TestArchiveLinkRelativePlacement',
+            'TestFileRunnerSelectsLinkWithoutFollowingIt',
+            'TestFileRunnerChainDiscardsSupersededLinks',
+            'TestRestoreMergesFileChainBeforePlacingLinks',
+            'TestDeepFileVerificationRestoresOnlyToSandbox',
+            'TestCompareRestoredLinksChecksTargetWithoutReadingIt'
+          )
+          $passed = @($cases | Where-Object Action -eq 'pass')
+          $cases | Group-Object Action | ForEach-Object { Write-Host "Top-level $($_.Name) = $($_.Count)" }
+          $cases | Where-Object { $_.Action -ne 'pass' -or $_.Test -in $required } |
+            ForEach-Object { Write-Host "$($_.Action) $($_.Test)" }
+          if ($code -ne 0) {
+            $events | Where-Object { $_.Action -eq 'output' -and $_.Output -match '(\.go:\d+:|--- FAIL:|^panic:)' } |
+              Select-Object -Last 30 | ForEach-Object { Write-Host $_.Output.TrimEnd() }
+            throw "go test failed ($code)"
+          }
+          foreach ($test in $required) {
+            if ($test -notin $passed.Test) { throw "No pass event for $test" }
+          }
+
   windows-vdi:
     if: github.repository == 'yue4569/BackupX'
     runs-on: windows-2025
