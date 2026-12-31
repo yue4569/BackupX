@@ -8,6 +8,26 @@ permissions:
   contents: read
 
 jobs:
+  windows-web:
+    if: github.repository == 'yue4569/BackupX'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit
+      - run: npm audit --include=dev --audit-level=high
+      - run: npm run test -- --maxWorkers=3
+      - run: npm run build
+
   windows-go:
     if: github.repository == 'yue4569/BackupX'
     runs-on: windows-2025
@@ -38,7 +58,21 @@ jobs:
             'TestFileRunnerChainDiscardsSupersededLinks',
             'TestRestoreMergesFileChainBeforePlacingLinks',
             'TestDeepFileVerificationRestoresOnlyToSandbox',
-            'TestCompareRestoredLinksChecksTargetWithoutReadingIt'
+            'TestCompareRestoredLinksChecksTargetWithoutReadingIt',
+            'TestDifferentialRestoreCaseOnlyRename',
+            'TestRepositoryPlanRejectsSourceSizeChanges',
+            'TestRepositoryVerifyCountsRepeatedChunksPerFile',
+            'TestRepositoryUploadRepairsUnavailablePack',
+            'TestRepositorySnapshotSizeLimit',
+            'TestAgentTimeoutSkipsFreshDispatch',
+            'TestAgentTimeoutChecksNewHeartbeatAtWrite',
+            'TestAgentTimeoutRetriesFailedRecordWrite',
+            'TestAgentTimeoutReconcilesSummaryWithoutDuplicateCompletion',
+            'TestAgentRetentionUsesOriginalStorageOwner',
+            'TestAgentCompletionObservesEachTerminalTransitionOnce',
+            'TestDelayedNotificationUsesFailureStreakAtCompletion',
+            'TestCollectorPreservesQueueUntilSuccessfulRefresh',
+            'TestDashboardSuccessRateUsesOnlyCompletedRuns'
           )
           $passed = @($cases | Where-Object Action -eq 'pass')
           $cases | Group-Object Action | ForEach-Object { Write-Host "Top-level $($_.Name) = $($_.Count)" }
