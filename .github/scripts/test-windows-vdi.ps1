@@ -75,6 +75,56 @@ try {
     if ($sql.ExecuteScalar() -ne $instance) { throw 'Unexpected SQL Server instance.' }
     $sql.CommandText = 'SELECT @@VERSION'
     Write-Host $sql.ExecuteScalar()
+
+    # Capture the original worker's handshake without a text reader normalizing CRLF.
+    $start = [System.Diagnostics.ProcessStartInfo]::new($worker)
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.CreateNoWindow = $true
+    $device = 'BackupX-' + [guid]::NewGuid().ToString()
+    foreach ($arg in @('backup', $device, (Join-Path $env:RUNNER_TEMP 'probe.bak'), $instance)) {
+        $start.ArgumentList.Add($arg)
+    }
+    $probe = [System.Diagnostics.Process]::Start($start)
+    try {
+        $bytes = [System.Collections.Generic.List[byte]]::new()
+        $buffer = [byte[]]::new(1)
+        do {
+            $read = $probe.StandardOutput.BaseStream.ReadAsync($buffer, 0, 1)
+            if (!$read.Wait(15000) -or $read.Result -ne 1) { throw 'No readiness message.' }
+            $bytes.Add($buffer[0])
+        } while ($buffer[0] -ne 10 -and $bytes.Count -lt 128)
+        Write-Host "Original VDI handshake (hex): $([Convert]::ToHexString($bytes.ToArray()))"
+        if ([Text.Encoding]::ASCII.GetString($bytes.ToArray()) -cne "BACKUPX_SQLVDI_READY`r`n") {
+            throw 'The original worker did not reproduce the CRLF mismatch.'
+        }
+    } finally {
+        $probe.StandardInput.Close()
+        if (!$probe.WaitForExit(10000)) { $probe.Kill($true); $probe.WaitForExit() }
+        $probe.Dispose()
+    }
+
+    # Change only the temporary worker's stdout translation. Keep the checkout,
+    # Go parser, original integration test and SQL Server instance unchanged.
+    $source = Join-Path $env:RUNNER_TEMP 'binary-source'
+    $build = Join-Path $env:RUNNER_TEMP 'binary-build'
+    Copy-Item -LiteralPath 'native/sqlvdi' -Destination $source -Recurse
+    $cpp = Join-Path $source 'main.cpp'
+    $body = [IO.File]::ReadAllText($cpp)
+    $marker = 'std::thread(watchControlPipe).detach();'
+    if ($body.Split($marker, [StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected worker source.' }
+    $change = 'if (_setmode(_fileno(stdout), _O_BINARY) == -1) throw std::runtime_error("set stdout binary failed");'
+    [IO.File]::WriteAllText($cpp, $body.Replace($marker, $marker + "`n        " + $change))
+    cmake -S $source -B $build -A x64 "-DSQLVDI_SDK_DIR=$env:RUNNER_TEMP/vdi/sdk"
+    if ($LASTEXITCODE) { throw 'Configure failed.' }
+    cmake --build $build --config Release
+    if ($LASTEXITCODE) { throw 'Build failed.' }
+    $env:PATH = "$build\Release;$env:PATH"
+    if ((Get-Command backupx-sqlvdi.exe -CommandType Application).Source -ne "$build\Release\backupx-sqlvdi.exe") {
+        throw 'Unexpected test worker.'
+    }
+    Write-Host 'Testing the unchanged Go client with Windows binary stdout.'
     $password = 'Bx!9a' + [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
     Write-Host "::add-mask::$password"
     $sql.CommandText = "CREATE LOGIN [bxtest] WITH PASSWORD = '$password'; ALTER SERVER ROLE [sysadmin] ADD MEMBER [bxtest];"
