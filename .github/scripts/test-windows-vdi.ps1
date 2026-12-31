@@ -120,9 +120,13 @@ try {
     if ($LASTEXITCODE) { throw 'Configure failed.' }
     cmake --build $build --config Release
     if ($LASTEXITCODE) { throw 'Build failed.' }
-    $env:PATH = "$build\Release;$env:PATH"
-    if ((Get-Command backupx-sqlvdi.exe -CommandType Application).Source -ne "$build\Release\backupx-sqlvdi.exe") {
-        throw 'Unexpected test worker.'
+    # Keep the original PATH and verify the selected executable by content.
+    $binaryWorker = Join-Path $build 'Release\backupx-sqlvdi.exe'
+    $expected = (Get-FileHash -LiteralPath $binaryWorker -Algorithm SHA256).Hash
+    Copy-Item -LiteralPath $binaryWorker -Destination $worker -Force
+    $selected = (Get-Command backupx-sqlvdi.exe -CommandType Application).Source
+    if ((Get-FileHash -LiteralPath $selected -Algorithm SHA256).Hash -ne $expected) {
+        throw 'Selected executable does not match the new build.'
     }
     Write-Host 'Testing the unchanged Go client with Windows binary stdout.'
     $password = 'Bx!9a' + [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
