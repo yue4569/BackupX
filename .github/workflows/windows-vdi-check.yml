@@ -1,0 +1,35 @@
+name: Windows SQL Server VDI round trip
+
+on:
+  push:
+    branches: [test/windows-sqlserver-vdi]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-vdi:
+    if: github.repository == 'yue4569/BackupX'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Build the Windows x64 VDI worker
+        shell: pwsh
+        run: |
+          cmake -S native/sqlvdi -B "$env:RUNNER_TEMP/vdi" -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP/vdi" --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP\vdi\Release" >> $env:GITHUB_PATH
+      - name: Install a dedicated Express instance and test backup and restore
+        shell: pwsh
+        env:
+          BX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./.github/scripts/test-windows-vdi.ps1
