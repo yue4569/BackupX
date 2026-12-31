@@ -64,7 +64,7 @@ func TestRestoreRejectsCorruptDeletionRecordsBeforeRemoval(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scanTarDeletions(f); !errors.Is(err, os.ErrClosed) {
+	if err := (&tarRestore{}).extract(ctx, f, true, NopLogWriter{}); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("closed archive: %v", err)
 	}
 }
@@ -147,8 +147,15 @@ func TestRestoreSelectionAndMetadataInterruptions(t *testing.T) {
 			t.Fatalf("metadata of missing directory: %v", err)
 		}
 	}
-	if err := removeEmptyRestoreDir(root, "missing"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing directory: %v", err)
+	err = restoreRegularFile(cancelled, root, "keep", 0o600, time.Time{}, func(w io.Writer) error {
+		_, err := io.WriteString(w, "replacement")
+		return err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled replacement: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "keep" {
+		t.Fatalf("unexpected entries after cancellation: %v, %v", entries, err)
 	}
 	diffAssertContent(t, filepath.Join(dir, "keep"), "original")
 }
