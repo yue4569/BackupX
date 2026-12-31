@@ -93,10 +93,13 @@ func TestFileRestoreRejectsInvalidAndUnavailableTargets(t *testing.T) {
 	blocked := filepath.Join(dir, "blocked")
 	diffWrite(t, blocked, "existing")
 	volume := filepath.VolumeName(dir) + string(filepath.Separator)
-	for _, path := range []string{"relative", volume, filepath.Join(blocked, "new")} {
+	for _, path := range []string{"relative", volume, blocked} {
 		if err := ValidateNewRestoreDirectory(path); err == nil {
 			t.Fatalf("preflight accepted %q", path)
 		}
+	}
+	// Windows 可能将普通文件下的路径报告为不存在。实际创建时仍须拒绝该路径。
+	for _, path := range []string{"relative", volume, blocked, filepath.Join(blocked, "new")} {
 		if root, err := openFileRestoreRoot(TaskSpec{RestoreTargetPath: path, NewDirectoryOnly: true}); err == nil {
 			root.Close()
 			t.Fatalf("exclusive create accepted %q", path)
